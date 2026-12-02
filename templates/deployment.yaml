@@ -33,6 +33,7 @@ spec:
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- if not .Values.keyVault.enabled }}
             - name: VAULT_ROLE_ID
               valueFrom:
                 secretKeyRef:
@@ -43,10 +44,14 @@ spec:
                 secretKeyRef:
                   name: vault-approle-secret
                   key: secret-id
+            {{- end }}
+            {{- if not .Values.keyVault.enabled }}
             - name: VAULT_ADDR
               value: {{ .Values.vault.addr | default "http://vault-dev.fitnest-development.svc.cluster.local:8200" | quote }}
             - name: VAULT_SECRET_PATH
               value: {{ printf "landing-frontend/%s" (.Values.vaultEnv | default "development") | quote }}
+            {{- end }}
+            {{- if not .Values.keyVault.enabled }}
             # Prefer explicit k8s secret so key works even if Vault path is missing/read-only.
             - name: LANDING_API_KEY
               valueFrom:
@@ -54,12 +59,20 @@ spec:
                   name: landing-api-key
                   key: LANDING_API_KEY
                   optional: true
+            {{- end }}
           {{- end }}
-          {{- if .Values.assetLinks.enabled }}
+          {{- if or .Values.assetLinks.enabled .Values.keyVault.enabled }}
           volumeMounts:
-            - name: assetlinks
+            {{- if .Values.keyVault.enabled }}
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+            {{- end }}
+            {{- if .Values.assetLinks.enabled }}
+            - name: {{ ternary "secrets" "assetlinks" .Values.keyVault.enabled }}
               mountPath: /app/public/.well-known/assetlinks.json
               subPath: assetlinks.json
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
@@ -87,9 +100,18 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
-      {{- if .Values.assetLinks.enabled }}
+      {{- if or .Values.assetLinks.enabled .Values.keyVault.enabled }}
       volumes:
+        {{- if .Values.keyVault.enabled }}
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ include "app.fullname" . }}
+        {{- else }}
         - name: assetlinks
           secret:
             secretName: {{ .Values.assetLinks.secretName }}
+        {{- end }}
       {{- end }}
